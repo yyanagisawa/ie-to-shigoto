@@ -21,11 +21,13 @@ function debugInspectEvents() {
   });
 
   const personalEmail = Session.getEffectiveUser().getEmail().toLowerCase();
-  cfg.WORKS.forEach(work => {
+  const works = cfg.WORKS.map(work => ({ work: work, events: listEvents_(work.email, now, end, {}) }));
+  const home = homeIntervals_(works.flatMap(w => w.events));
+  works.forEach(({ work, events }) => {
     Logger.log('--- 仕事カレンダー ' + work.email + '(同期2: 対象のものが個人側へコピーされる) ---');
-    forEachEvent_(work.email, now, end, {}, ev => {
+    events.forEach(ev => {
       const reason = workSkipReason_(ev, personalEmail);
-      const title = reason ? '' : ' → ' + buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE);
+      const title = reason ? '' : ' → ' + buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE, joinsFromHome_(ev, home));
       Logger.log(line(ev, verdict(reason)) + title);
     });
   });

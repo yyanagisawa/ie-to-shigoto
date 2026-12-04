@@ -22,14 +22,16 @@ function syncWorkToPersonal() {
 // 仕事先が複数あるときは全仕事先の和集合(同じ予定が複数の仕事先にあれば、先に書いた仕事先のものを使う)
 function fetchWorkOnlyEvents_(cfg, now, end) {
   const personalEmail = Session.getEffectiveUser().getEmail().toLowerCase();
+  const works = cfg.WORKS.map(work => ({ work: work, events: listEvents_(work.email, now, end, {}) }));
+  const home = homeIntervals_(works.flatMap(w => w.events));
   const wanted = new Map();
-  cfg.WORKS.forEach(work => {
-    forEachEvent_(work.email, now, end, {}, ev => {
+  works.forEach(({ work, events }) => {
+    events.forEach(ev => {
       if (wanted.has(ev.id)) return;
       if (workSkipReason_(ev, personalEmail)) return;
       const allDay = !ev.start.dateTime;
       wanted.set(ev.id, {
-        title: buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE),
+        title: buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE, joinsFromHome_(ev, home)),
         s: allDay ? ev.start.date : ev.start.dateTime, // 終日はそのままdateで作る
         t: allDay ? ev.end.date : ev.end.dateTime,
         allDay: allDay,
@@ -37,6 +39,23 @@ function fetchWorkOnlyEvents_(cfg, now, end) {
     });
   });
   return wanted;
+}
+
+// 勤務場所が「自宅」の時間帯([開始, 終了] の配列)。どの仕事先で設定しても、全仕事先の予定に効く(体は1つなので)
+function homeIntervals_(events) {
+  return events
+    .filter(ev => ev.status !== 'cancelled' && ev.eventType === 'workingLocation'
+      && (ev.workingLocationProperties || {}).type === 'homeOffice')
+    .map(eventToInterval_);
+}
+
+// 自宅勤務の時間帯に始まる、「出席」と回答した予定か(= 自宅からオンラインで参加する会議)
+function joinsFromHome_(ev, home) {
+  if (!ev.start.dateTime) return false;
+  const me = (ev.attendees || []).find(a => a.self);
+  if (!me || me.responseStatus !== 'accepted') return false;
+  const s = new Date(ev.start.dateTime).getTime();
+  return home.some(([from, to]) => from <= s && s < to);
 }
 
 // 同期2の対象外ならその理由を、対象なら '' を返す
@@ -124,19 +143,20 @@ function sameTime_(exPart, value, allDay) {
 
 // 仕事先のラベル(例: '[A]')があれば先頭に付ける。
 // 仕事側で「非公開」の予定は、タイトルも場所も渡さず privateTitle だけにする(業務上の機密を家族側へ出さない)
-function buildCopyTitle(ev, onlinePatterns, workLabel, privateTitle) {
+// fromHome: 自宅からオンラインで参加する会議(joinsFromHome_)
+function buildCopyTitle(ev, onlinePatterns, workLabel, privateTitle, fromHome) {
   const prefix = workLabel ? workLabel + ' ' : '';
   if (ev.visibility === 'private' || ev.visibility === 'confidential') return prefix + privateTitle;
   const base = prefix + (ev.summary || '(無題)');
-  const label = extractPlaceLabel(ev, onlinePatterns);
+  const label = extractPlaceLabel(ev, onlinePatterns, fromHome);
   return label ? `${base} @${label}` : base;
 }
 
-function extractPlaceLabel(ev, onlinePatterns) {
+function extractPlaceLabel(ev, onlinePatterns, fromHome) {
   const loc = (ev.location || '').trim();
 
-  // 1. locationに物理的な場所(住所・会議室名)があれば最優先
-  if (loc && !isPureUrl(loc)) {
+  // 1. locationに物理的な場所(住所・会議室名)があれば最優先。自宅から参加する会議では、そこへは行かないので使わない
+  if (!fromHome && loc && !isPureUrl(loc)) {
     // location内にURLが混在していたら除去(例: "東京都千代田区... https://meet.google.com/...")
     const physical = loc.replace(/https?:\/\/\S+/gi, '').trim();
     if (physical) return buildPhysicalLabel(physical);
@@ -146,7 +166,7 @@ function extractPlaceLabel(ev, onlinePatterns) {
   if (ev.hangoutLink) return 'Google Meet';
   const online = onlinePatterns.find(p => p.pattern.test(loc));
   if (online) return online.label;
-  if (isPureUrl(loc)) return 'オンライン';
+  if (isPureUrl(loc) || fromHome) return 'オンライン';
 
   return '';
 }
