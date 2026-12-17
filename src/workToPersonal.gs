@@ -23,7 +23,7 @@ function syncWorkToPersonal() {
 function fetchWorkOnlyEvents_(cfg, now, end) {
   const personalEmail = Session.getEffectiveUser().getEmail().toLowerCase();
   const works = cfg.WORKS.map(work => ({ work: work, events: listEvents_(work.email, now, end, {}) }));
-  const home = homeIntervals_(works.flatMap(w => w.events));
+  const locations = workingLocations_(works.flatMap(w => w.events));
   const wanted = new Map();
   works.forEach(({ work, events }) => {
     events.forEach(ev => {
@@ -31,7 +31,7 @@ function fetchWorkOnlyEvents_(cfg, now, end) {
       if (workSkipReason_(ev, personalEmail)) return;
       const allDay = !ev.start.dateTime;
       wanted.set(ev.id, {
-        title: buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE, joinsFromHome_(ev, home)),
+        title: buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE, joinsFromHome_(ev, locations)),
         s: allDay ? ev.start.date : ev.start.dateTime, // 終日はそのままdateで作る
         t: allDay ? ev.end.date : ev.end.dateTime,
         allDay: allDay,
@@ -41,21 +41,33 @@ function fetchWorkOnlyEvents_(cfg, now, end) {
   return wanted;
 }
 
-// 勤務場所が「自宅」の時間帯([開始, 終了] の配列)。どの仕事先で設定しても、全仕事先の予定に効く(体は1つなので)
-function homeIntervals_(events) {
+// 勤務場所の予定(開始・終了・自宅か)の一覧。どの仕事先で設定しても、全仕事先の予定に効く(体は1つなので)
+function workingLocations_(events) {
   return events
-    .filter(ev => ev.status !== 'cancelled' && ev.eventType === 'workingLocation'
-      && (ev.workingLocationProperties || {}).type === 'homeOffice')
-    .map(eventToInterval_);
+    .filter(ev => ev.status !== 'cancelled' && ev.eventType === 'workingLocation')
+    .map(ev => ({
+      interval: eventToInterval_(ev),
+      home: (ev.workingLocationProperties || {}).type === 'homeOffice',
+      recurring: !!ev.recurringEventId,
+      updated: new Date(ev.updated || 0).getTime(),
+    }));
+}
+
+// 時刻 t の勤務場所。同じ時刻に複数あるときは、Google カレンダーの表示と同じく
+// その日だけの指定(繰り返しでないもの)を毎週の設定より優先し、さらに新しく変更したものを優先する
+function locationAt_(locations, t) {
+  return locations
+    .filter(({ interval: [from, to] }) => from <= t && t < to)
+    .sort((a, b) => (a.recurring - b.recurring) || (b.updated - a.updated))[0];
 }
 
 // 自宅勤務の時間帯に始まる、「出席」と回答した予定か(= 自宅からオンラインで参加する会議)
-function joinsFromHome_(ev, home) {
+function joinsFromHome_(ev, locations) {
   if (!ev.start.dateTime) return false;
   const me = (ev.attendees || []).find(a => a.self);
   if (!me || me.responseStatus !== 'accepted') return false;
-  const s = new Date(ev.start.dateTime).getTime();
-  return home.some(([from, to]) => from <= s && s < to);
+  const loc = locationAt_(locations, new Date(ev.start.dateTime).getTime());
+  return !!loc && loc.home;
 }
 
 // 同期2の対象外ならその理由を、対象なら '' を返す

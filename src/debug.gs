@@ -22,12 +22,12 @@ function debugInspectEvents() {
 
   const personalEmail = Session.getEffectiveUser().getEmail().toLowerCase();
   const works = cfg.WORKS.map(work => ({ work: work, events: listEvents_(work.email, now, end, {}) }));
-  const home = homeIntervals_(works.flatMap(w => w.events));
+  const locations = workingLocations_(works.flatMap(w => w.events));
   works.forEach(({ work, events }) => {
     Logger.log('--- 仕事カレンダー ' + work.email + '(同期2: 対象のものが個人側へコピーされる) ---');
     events.forEach(ev => {
       const reason = workSkipReason_(ev, personalEmail);
-      const title = reason ? '' : ' → ' + buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE, joinsFromHome_(ev, home));
+      const title = reason ? '' : ' → ' + buildCopyTitle(ev, cfg.ONLINE_LOCATION_PATTERNS, work.label, cfg.PRIVATE_TITLE, joinsFromHome_(ev, locations));
       Logger.log(line(ev, verdict(reason)) + title);
     });
   });
